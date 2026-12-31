@@ -334,3 +334,82 @@ t.test('no negative size', t => {
   })
   t.end()
 })
+
+t.test('string fields stay string', t => {
+  const parsed = Pax.parse(
+    '14 path=12345\n18 linkpath=54321\n13 WAT=12345\n15 ctime=12345\n',
+    null,
+    false
+  )
+  t.same(parsed, {
+    atime: null,
+    charset: null,
+    comment: null,
+    ctime: new Date('1970-01-01T03:25:45.000Z'),
+    gid: null,
+    gname: null,
+    linkpath: '54321',
+    mtime: null,
+    path: '12345',
+    size: null,
+    uid: null,
+    uname: null,
+    dev: null,
+    ino: null,
+    nlink: null,
+    global: false,
+  })
+  // t.same is a loose compare, where 12345 == '12345'
+  t.equal(parsed.path, '12345')
+  t.equal(parsed.linkpath, '54321')
+  t.type(parsed.ctime, Date)
+  t.end()
+})
+
+t.test('each key sets the type of its value', t => {
+  const record = (k, v) => {
+    const s = ' ' + k + '=' + v + '\n'
+    let n = s.length + 1
+    while (n !== String(n).length + s.length) {
+      n++
+    }
+    return n + s
+  }
+  const parsed = Pax.parse([
+    ['path', '1'],
+    ['linkpath', '2'],
+    ['type', '3'],
+    ['charset', '4'],
+    ['comment', '5'],
+    ['gname', '6'],
+    ['uname', '7'],
+    ['atime', '8'],
+    ['mtime', '9'],
+    ['ctime', '10'],
+    ['size', '11'],
+    ['gid', '12'],
+    ['uid', '13'],
+    ['SCHILY.dev', '14'],
+    ['SCHILY.ino', '15'],
+    ['SCHILY.nlink', '16'],
+    ['mode', '17'],
+    ['LIBARCHIVE.creationtime', '18'],
+  ].map(([k, v]) => record(k, v)).join(''), null, false)
+
+  t.equal(parsed.path, '1')
+  t.equal(parsed.linkpath, '2')
+  t.equal(parsed.charset, '4')
+  t.equal(parsed.comment, '5')
+  t.equal(parsed.gname, '6')
+  t.equal(parsed.uname, '7')
+  t.equal(parsed.atime.getTime(), 8000)
+  t.equal(parsed.mtime.getTime(), 9000)
+  t.equal(parsed.ctime.getTime(), 10000)
+  t.equal(parsed.size, 11)
+  t.equal(parsed.gid, 12)
+  t.equal(parsed.uid, 13)
+  t.equal(parsed.dev, 14)
+  t.equal(parsed.ino, 15)
+  t.equal(parsed.nlink, 16)
+  t.end()
+})

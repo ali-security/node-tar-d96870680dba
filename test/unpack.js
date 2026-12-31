@@ -3703,3 +3703,118 @@ t.test('pax path and linkpath end at a NUL byte', t => {
 
   t.end()
 })
+
+t.test('numeric pax/entry name discernment', t => {
+  const numericName = '12345'
+  const alphaName = 'abcde'
+  const body = '12345\n'
+
+  // short dir names, the nested test names are too long for t.testdir()
+  // to stay clear of the path length limit on windows
+  let dirs = 0
+  const mkdir = t => {
+    const dir = path.resolve(unpackdir, 'nd' + (dirs++))
+    mkdirp.sync(dir)
+    t.teardown(() => rimraf(dir))
+    return dir
+  }
+
+  const makeData = (type, paxName, entryName) => {
+    switch (type) {
+      case 'File':
+        return makeTar([
+          new Pax({ path: paxName, size: body.length }, false).encode(),
+          {
+            type: 'File',
+            path: entryName,
+            mode: 0o755,
+            ctime: new Date('2000-01-01T00:00:00.000Z'),
+            mtime: new Date('2000-01-01T00:00:00.000Z'),
+            size: body.length,
+          },
+          body,
+          '',
+          '',
+        ])
+      case 'Directory':
+        return makeTar([
+          new Pax({ path: paxName }, false).encode(),
+          {
+            type: 'Directory',
+            path: entryName,
+            mode: 0o755,
+          },
+          '',
+          '',
+        ])
+      default:
+        // a pax linkpath is only applied once the header has been checked
+        // for a linkpath, so the header carries a placeholder one
+        return makeTar([
+          {
+            type: 'File',
+            path: '54321',
+            size: body.length,
+          },
+          body,
+          new Pax({ path: paxName, linkpath: '54321' }, false).encode(),
+          {
+            type,
+            path: entryName,
+            linkpath: 'placeholder',
+          },
+          '',
+          '',
+        ])
+    }
+  }
+
+  const check = (type, cwd, paxName, t) => {
+    const p = path.resolve(cwd, paxName)
+    if (type === 'Directory') {
+      t.ok(fs.statSync(p).isDirectory(), 'directory uses the pax path')
+    } else if (type === 'SymbolicLink') {
+      t.ok(fs.lstatSync(p).isSymbolicLink(), 'symlink uses the pax path')
+    } else {
+      t.equal(fs.readFileSync(p, 'utf8'), body, type + ' uses the pax path')
+    }
+  }
+
+  for (const strict of [true, false]) {
+    t.test('strict=' + strict, t => {
+      for (const type of ['File', 'Directory', 'SymbolicLink', 'Link']) {
+        t.test(type, t => {
+          for (const paxName of [numericName, alphaName]) {
+            for (const entryName of [numericName, alphaName]) {
+              const data = makeData(type, paxName, entryName)
+              t.test('pax=' + paxName + ' entry=' + entryName, t => {
+                t.test('sync', t => {
+                  const cwd = mkdir(t)
+                  new UnpackSync({ strict, cwd }).end(data)
+                  check(type, cwd, paxName, t)
+                  t.end()
+                })
+
+                t.test('async', t => {
+                  const cwd = mkdir(t)
+                  new Unpack({ strict, cwd })
+                    .on('close', () => {
+                      check(type, cwd, paxName, t)
+                      t.end()
+                    })
+                    .end(data)
+                })
+
+                t.end()
+              })
+            }
+          }
+          t.end()
+        })
+      }
+      t.end()
+    })
+  }
+
+  t.end()
+})
