@@ -188,3 +188,50 @@ t.test('on windows, everything collides with everything', t => {
   t.equal(reserve(['some/path'], f1), true)
   t.equal(reserve(['other/path'], f2), false)
 })
+
+t.test('the root waits for a task below it, and the reverse', t => {
+  const log = []
+  const task = (name, last) => done => {
+    log.push(`${name} start`)
+    setTimeout(() => {
+      log.push(`${name} end`)
+      done()
+      if (last) {
+        t.strictSame(log, [
+          'below start',
+          'below end',
+          'root start',
+          'root end',
+          'after start',
+          'after end',
+        ])
+        t.end()
+      }
+    })
+  }
+  t.equal(reserve(['/a/b'], task('below')), true, 'below starts')
+  t.equal(reserve(['/'], task('root')), false, 'root waits')
+  t.equal(reserve(['/c'], task('after', true)), false, 'after waits')
+})
+
+// A path uses memory for its own parts, and not for each of its
+// parent paths. GHSA-7c32-79xj-j3jp.
+t.test('long paths with many parts use little memory', t => {
+  const path = i =>
+    Array.from({ length: 1024 }, () => `${i}`.padEnd(31, 'b')).join('/')
+  const held = []
+  const before = process.memoryUsage().heapUsed
+  let started = 0
+  for (let i = 0; i < 16; i++) {
+    if (reserve([path(i)], done => held.push(done))) {
+      started++
+    }
+  }
+  const used = process.memoryUsage().heapUsed - before
+  held.forEach(done => done())
+  t.equal(started, 16, 'all paths start right away')
+  // 16 paths of 32 KiB. A string for each parent path of each one
+  // would be more than 250 MiB.
+  t.ok(used < 64 * 1024 * 1024, `${used} bytes`)
+  t.end()
+})

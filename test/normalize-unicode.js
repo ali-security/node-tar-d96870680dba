@@ -37,3 +37,55 @@ t.test('normalize with strip slashes', t => {
   }
   t.end()
 })
+
+// count the calls to String.prototype.normalize while fn runs
+const countNormalize = fn => {
+  const { normalize: orig } = String.prototype
+  let calls = 0
+  // eslint-disable-next-line no-extend-native
+  String.prototype.normalize = function (...args) {
+    calls++
+    return orig.apply(this, args)
+  }
+  try {
+    fn()
+  } finally {
+    // eslint-disable-next-line no-extend-native
+    String.prototype.normalize = orig
+  }
+  return calls
+}
+
+t.test('more strings than the cache holds', t => {
+  // The cache drops its oldest strings at 11,000. Each string here
+  // is short, and has an accent in one of two forms.
+  for (let i = 0; i < 11001; i++) {
+    const n1 = normalize(`cafe\u0301 ${i}`)
+    const n2 = normalize(`caf\u00e9 ${i}`)
+    // One check in 500 is enough.
+    if (!(i % 500)) {
+      t.equal(n1, n2)
+    }
+  }
+  // A string that the cache dropped still gets the same result. It
+  // is normalized again, so the cache does not grow without limit.
+  let n
+  t.equal(countNormalize(() => {
+    n = normalize('cafe\u0301 0')
+  }), 1, 'dropped from the cache')
+  t.equal(n, 'CAFE\u0301 0')
+  t.end()
+})
+
+// A long path is not kept in the cache. GHSA-7c32-79xj-j3jp.
+t.test('a long string', t => {
+  const long1 = (cafe1 + '/').repeat(100)
+  const long2 = (cafe2 + '/').repeat(100)
+  t.equal(normalize(long1), normalize(long2))
+  t.equal(normalize(long1), 'CAFE\u0301/'.repeat(100))
+  t.equal(countNormalize(() => {
+    normalize(long1)
+    normalize(long1)
+  }), 2, 'not kept in the cache')
+  t.end()
+})
