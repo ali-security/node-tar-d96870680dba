@@ -3441,3 +3441,108 @@ t.test('recognize C:.. as a dot part of a hardlink linkpath', t => {
 
   t.end()
 })
+
+t.test('GHSA-qffp drive-relative c:.. may not escape the .. check', t => {
+  const data = makeTar([
+    {
+      path: 'hl1',
+      type: 'Link',
+      linkpath: 'C:../t',
+    },
+    {
+      path: 'hl2',
+      type: 'Link',
+      linkpath: 'c:..\\t',
+    },
+    {
+      path: 'hl3',
+      type: 'Link',
+      linkpath: 'C:C:../t',
+    },
+    {
+      path: 'C:../e',
+      type: 'File',
+      size: 1,
+    },
+    'e',
+    {
+      path: 'c:..\\e',
+      type: 'File',
+      size: 1,
+    },
+    'e',
+    {
+      path: 'C:C:../e',
+      type: 'File',
+      size: 1,
+    },
+    'e',
+    {
+      path: 'C:foo',
+      type: 'File',
+      size: 1,
+    },
+    'y',
+    {
+      path: 'a/winrootdotslink',
+      type: 'SymbolicLink',
+      linkpath: 'c:..\\foo\\bar',
+    },
+    '',
+    '',
+  ])
+
+  const check = (dir, warnings, t) => {
+    const out = path.resolve(dir, 'out')
+    t.strictSame(warnings, [
+      ['TAR_ENTRY_ERROR', "linkpath contains '..'", 'C:../t'],
+      ['TAR_ENTRY_ERROR', "linkpath contains '..'", normPath('c:..\\t')],
+      ['TAR_ENTRY_ERROR', "linkpath contains '..'", 'C:C:../t'],
+      ['TAR_ENTRY_ERROR', "path contains '..'", 'C:../e'],
+      ['TAR_ENTRY_ERROR', "path contains '..'", normPath('c:..\\e')],
+      ['TAR_ENTRY_ERROR', "path contains '..'", 'C:C:../e'],
+      ['TAR_ENTRY_INFO', 'stripping C: from absolute path', 'C:foo'],
+    ])
+    for (const hl of ['hl1', 'hl2', 'hl3']) {
+      t.throws(() => fs.lstatSync(path.resolve(out, hl)), { code: 'ENOENT' },
+        `${hl} is not created`)
+    }
+    t.throws(() => fs.lstatSync(path.resolve(dir, 'e')), { code: 'ENOENT' },
+      'file outside of cwd is not created')
+    t.equal(fs.readFileSync(path.resolve(out, 'foo'), 'utf8'), 'y',
+      'drive-relative path without .. is still extracted')
+    t.ok(fs.lstatSync(path.resolve(out, 'a/winrootdotslink')).isSymbolicLink(),
+      'in-tree drive-relative symlink is still created')
+    if (!isWindows) {
+      t.equal(fs.readlinkSync(path.resolve(out, 'a/winrootdotslink')),
+        'c:..\\foo\\bar')
+    }
+    t.end()
+  }
+
+  const onwarn = warnings => (c, w, { path, linkpath }) =>
+    warnings.push([c, w, linkpath || path])
+
+  t.test('async', t => {
+    const warnings = []
+    const dir = t.testdir({ out: {} })
+    new Unpack({
+      cwd: path.resolve(dir, 'out'),
+      onwarn: onwarn(warnings),
+    })
+      .on('close', () => check(dir, warnings, t))
+      .end(data)
+  })
+
+  t.test('sync', t => {
+    const warnings = []
+    const dir = t.testdir({ out: {} })
+    new UnpackSync({
+      cwd: path.resolve(dir, 'out'),
+      onwarn: onwarn(warnings),
+    }).end(data)
+    check(dir, warnings, t)
+  })
+
+  t.end()
+})
