@@ -612,3 +612,54 @@ t.test('gnutar-generated 10gb file size', t => {
   t.equal(h.size, 1024 * 1024 * 1024 * 10, 'should be 10gb file')
   t.end()
 })
+
+t.test('do not apply ex/gex to meta entries', t => {
+  const { name } = require('../lib/types.js')
+  const normalEntryTypes = new Set([
+    'File',
+    'OldFile',
+    'Link',
+    'SymbolicLink',
+    'CharacterDevice',
+    'BlockDevice',
+    'Directory',
+    'FIFO',
+    'ContiguousFile',
+    'GNUDumpDir',
+  ])
+
+  for (const type of name.values()) {
+    const data = new Header({
+      path: 'x',
+      type,
+      size: 1,
+    })
+    data.encode()
+    const ext = {
+      size: 100,
+      dev: 5678,
+      ino: 9876,
+    }
+    const headers = [
+      ['extended', new Header(data.block, 0, ext)],
+      ['global extended', new Header(data.block, 0, null, ext)],
+    ]
+    for (const [which, h] of headers) {
+      if (normalEntryTypes.has(type)) {
+        if (h.type === 'Directory') {
+          t.equal(h.size, 0, 'Directories always size=0, no matter what')
+        } else {
+          t.equal(h.size, 100, `expect ${type} to respect ${which} header`)
+        }
+        t.equal(h.dev, 5678, `expect ${type} to respect ${which} header`)
+        t.equal(h.ino, 9876, `expect ${type} to respect ${which} header`)
+      } else {
+        t.equal(h.size, 1, `expect ${type} to ignore ${which} header`)
+        t.equal(h.dev, undefined, `expect ${type} to ignore ${which} header`)
+        t.equal(h.ino, undefined, `expect ${type} to ignore ${which} header`)
+      }
+    }
+  }
+
+  t.end()
+})

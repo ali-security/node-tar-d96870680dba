@@ -222,3 +222,36 @@ t.test('entry without mode', t => {
 
   t.end()
 })
+
+t.test('meta entries do not take on extended header fields', t => {
+  const ext = { size: 2 * 1024 * 1024, path: 'smuggled', linkpath: 'x' }
+  const metaTypes = [
+    'NextFileHasLongPath',
+    'NextFileHasLongLinkpath',
+    'OldGnuLongPath',
+    'ExtendedHeader',
+    'GlobalExtendedHeader',
+    'OldExtendedHeader',
+  ]
+  for (const type of metaTypes) {
+    const h = new Header({ path: '././@LongLink', type, size: 9 })
+    h.encode()
+    for (const [which, entry] of [
+      ['extended', new ReadEntry(new Header(h.block), ext, null)],
+      ['global extended', new ReadEntry(new Header(h.block), null, ext)],
+    ]) {
+      t.equal(entry.meta, true, `${type} is meta`)
+      t.equal(entry.size, 9, `${type} ignores ${which} size`)
+      t.equal(entry.remain, 9, `${type} remain is header size`)
+      t.equal(entry.path, '././@LongLink', `${type} ignores ${which} path`)
+      t.equal(entry.linkpath, '', `${type} ignores ${which} linkpath`)
+    }
+  }
+
+  const h = new Header({ path: 'decoy', type: 'File', size: 5 })
+  h.encode()
+  const entry = new ReadEntry(new Header(h.block), ext, null)
+  t.equal(entry.size, ext.size, 'file entry still takes extended size')
+  t.equal(entry.path, 'smuggled', 'file entry still takes extended path')
+  t.end()
+})

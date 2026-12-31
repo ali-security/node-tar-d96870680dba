@@ -790,3 +790,108 @@ t.test('warnings that are not so bad', t => {
   })
   p.end(data)
 })
+
+t.test('pending extended headers do not apply to meta headers', t => {
+  // a pax record is "<len> <key>=<value>\n", where len counts itself too
+  const paxRecord = (key, value) => {
+    const rec = ` ${key}=${value}\n`
+    let len = rec.length + 1
+    while (String(len).length + rec.length !== len) {
+      len++
+    }
+    return String(len) + rec
+  }
+  const ext = (type, key, value) => {
+    const body = paxRecord(key, value)
+    return [{
+      path: type === 'GlobalExtendedHeader' ? 'PaxGlobal' : 'PaxHeader/x',
+      type,
+      size: body.length,
+    }, body]
+  }
+  const longName = (type, name) => [{
+    path: '././@LongLink',
+    type,
+    size: name.length + 1,
+  }, name + '\0']
+
+  // the pax size describes the file, so a pending size=1024 must not
+  // stretch the intervening meta header over the file header that follows.
+  // otherwise, node-tar sees no entries at all, where other tar
+  // implementations see the file.
+  const body = new Array(1025).join('z')
+  const decoy = { path: 'decoy', type: 'File', size: 5 }
+  const cases = {
+    'pax size before long path': {
+      chunks: [
+        ...ext('ExtendedHeader', 'size', 1024),
+        ...longName('NextFileHasLongPath', 'smuggled'),
+        decoy,
+        body,
+      ],
+      expect: [['smuggled', 'File', 1024, null]],
+    },
+    'pax size before long linkpath': {
+      chunks: [
+        ...ext('ExtendedHeader', 'size', 1024),
+        ...longName('NextFileHasLongLinkpath', 'smuggled'),
+        { path: 'link', type: 'SymbolicLink', linkpath: 'decoy' },
+        body,
+      ],
+      expect: [['link', 'SymbolicLink', 1024, 'smuggled']],
+    },
+    'pax size before another pax header': {
+      chunks: [
+        ...ext('ExtendedHeader', 'size', 1024),
+        ...ext('ExtendedHeader', 'path', 'smuggled'),
+        decoy,
+        body,
+      ],
+      expect: [['smuggled', 'File', 1024, null]],
+    },
+    'global pax size before long path': {
+      chunks: [
+        ...ext('GlobalExtendedHeader', 'size', 1024),
+        ...longName('NextFileHasLongPath', 'smuggled'),
+        decoy,
+        body,
+      ],
+      expect: [['smuggled', 'File', 1024, null]],
+    },
+    'pax size over maxMetaEntrySize before long path': {
+      opts: { maxMetaEntrySize: 1000 },
+      chunks: [
+        ...ext('ExtendedHeader', 'size', 1024),
+        ...longName('NextFileHasLongPath', 'smuggled'),
+        decoy,
+        body,
+      ],
+      expect: [['smuggled', 'File', 1024, null]],
+    },
+  }
+
+  for (const [name, { opts, chunks, expect }] of Object.entries(cases)) {
+    t.test(name, t => {
+      const entries = []
+      const ignored = []
+      const warnings = []
+      const p = new Parse(opts)
+      p.on('entry', entry => {
+        entries.push([entry.path, entry.type, entry.size,
+          entry.linkpath || null])
+        entry.resume()
+      })
+      p.on('ignoredEntry', entry => ignored.push([entry.path, entry.type]))
+      p.on('warn', (code, message) => warnings.push([code, message]))
+      p.on('end', () => {
+        t.strictSame(entries, expect, 'entries')
+        t.strictSame(ignored, [], 'no ignored entries')
+        t.strictSame(warnings, [], 'no warnings')
+        t.end()
+      })
+      p.end(makeTar(chunks.concat(['', ''])))
+    })
+  }
+
+  t.end()
+})
