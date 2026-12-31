@@ -13,6 +13,7 @@ const rimraf = promisify(require('rimraf'))
 const mutateFS = require('mutate-fs')
 const pipeline = promisify(require('stream').pipeline)
 const http = require('http')
+const zlib = require('zlib')
 const makeTar = require('./make-tar.js')
 const Pax = require('../lib/pax.js')
 
@@ -309,6 +310,51 @@ t.test('sync gzip error edge case test', async t => {
 
   t.same(fs.readdirSync(dir + '/x').sort(),
     ['1', '10', '2', '3', '4', '5', '6', '7', '8', '9'])
+
+  t.end()
+})
+
+t.test('max decompression ratio', t => {
+  const payload = Buffer.alloc(8 * 1024 * 1024)
+  const bomb = zlib.gzipSync(makeTar([
+    {
+      path: 'bomb',
+      size: payload.length,
+      type: 'File',
+    },
+    payload,
+    '',
+    '',
+  ]))
+  const file = path.resolve(extractdir, 'bomb.tgz')
+  mkdirp.sync(extractdir)
+  fs.writeFileSync(file, bomb)
+  t.teardown(() => rimraf(file))
+
+  const expect = {
+    tarCode: 'TAR_ABORT',
+    recoverable: false,
+    message: /max decompression ratio exceeded/,
+  }
+
+  // an aborted entry keeps its file open, which windows will not delete
+  t.test('file extraction aborts by default', {
+    saveFixture: process.platform === 'win32',
+  }, async t => {
+    const cwd = t.testdir({})
+    t.throws(() => x({ sync: true, file, cwd }), expect, 'sync throws')
+    await t.rejects(x({ file, cwd }), expect)
+  })
+
+  t.test('file extraction can disable the limit explicitly', async t => {
+    const cwd = t.testdir({})
+    await x({
+      file,
+      cwd,
+      maxDecompressionRatio: Infinity,
+    })
+    t.equal(fs.statSync(path.resolve(cwd, 'bomb')).size, 8 * 1024 * 1024)
+  })
 
   t.end()
 })

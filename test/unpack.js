@@ -10,6 +10,7 @@ const { Minipass } = require('minipass')
 const makeTar = require('./make-tar.js')
 const Header = require('../lib/header.js')
 const z = require('minizlib')
+const zlib = require('zlib')
 const fs = require('fs')
 const path = require('path')
 const fixtures = path.resolve(__dirname, 'fixtures')
@@ -2641,6 +2642,64 @@ t.test('trying to unpack a non-zlib gzip file should fail', t => {
       .on('error', er => t.match(er, expect, 'async emits'))
       .end(data)
     t.throws(() => new UnpackSync(opts).end(data), expect, 'sync throws')
+  })
+
+  t.end()
+})
+
+t.test('max decompression ratio', t => {
+  const payload = Buffer.alloc(8 * 1024 * 1024)
+  const data = zlib.gzipSync(makeTar([
+    {
+      path: 'bomb',
+      size: payload.length,
+      type: 'File',
+    },
+    payload,
+    '',
+    '',
+  ]))
+
+  // an aborted entry keeps its file open, which windows will not delete
+  t.test('aborts compressed bombs by default', {
+    saveFixture: isWindows,
+  }, t => {
+    t.plan(2)
+    const cwd = t.testdir({})
+    new Unpack({ cwd })
+      .once('error', er =>
+        t.match(er, {
+          tarCode: 'TAR_ABORT',
+          recoverable: false,
+          cwd: normPath(cwd),
+          message: /max decompression ratio exceeded/,
+        }))
+      .end(data)
+
+    t.throws(
+      () => new UnpackSync({ cwd }).end(data),
+      {
+        tarCode: 'TAR_ABORT',
+        recoverable: false,
+        cwd: normPath(cwd),
+        message: /max decompression ratio exceeded/,
+      },
+      'sync throws'
+    )
+  })
+
+  t.test('can be disabled explicitly', t => {
+    const cwd = t.testdir({})
+    const u = new Unpack({
+      cwd,
+      maxDecompressionRatio: Infinity,
+    })
+    u.on('error', er => t.fail(er.message))
+    u.on('close', () => {
+      t.equal(fs.statSync(path.resolve(cwd, 'bomb')).size, 8 * 1024 * 1024)
+      t.end()
+    })
+    u.end(data)
   })
 
   t.end()
