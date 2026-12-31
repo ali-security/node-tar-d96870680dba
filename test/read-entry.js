@@ -250,7 +250,8 @@ t.test('meta entries do not take on extended header fields', t => {
 
   const h = new Header({ path: 'decoy', type: 'File', size: 5 })
   h.encode()
-  const entry = new ReadEntry(new Header(h.block), ext, null)
+  // the Header applies the extended size, as the parser does
+  const entry = new ReadEntry(new Header(h.block, 0, ext), ext, null)
   t.equal(entry.size, ext.size, 'file entry still takes extended size')
   t.equal(entry.path, 'smuggled', 'file entry still takes extended path')
   t.end()
