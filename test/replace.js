@@ -5,6 +5,8 @@ const path = require('path')
 const fs = require('fs')
 const mutateFS = require('mutate-fs')
 const list = require('../lib/list.js')
+const Header = require('../lib/header.js')
+const large = require('../lib/large-numbers.js')
 const { resolve } = require('path')
 
 const fixtures = path.resolve(__dirname, 'fixtures')
@@ -423,6 +425,47 @@ t.test('create tarball out of another tarball', t => {
       f: out,
       cwd: tars,
     }, ['@utf8.tar']).then(() => check(out, t))
+  })
+
+  t.end()
+})
+
+t.test('negative entry size does not make the scan loop forever', t => {
+  // a base-256 size of -512 sends the search for the end of the archive
+  // back to where it started, again and again
+  const head = Buffer.alloc(512)
+  new Header({ path: 'negative-size', type: 'File', size: 0 }).encode(head, 0)
+  large.encode(-512, head.slice(124, 136))
+  let sum = 8 * 0x20
+  for (let i = 0; i < 148; i++) {
+    sum += head[i]
+  }
+  for (let i = 156; i < 512; i++) {
+    sum += head[i]
+  }
+  head.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii')
+  t.equal(new Header(head).cksumValid, true, 'crafted header is valid')
+
+  const td = {
+    'negative-size.tar': Buffer.concat([head, Buffer.alloc(1024)]),
+  }
+  const fileList = [path.basename(__filename)]
+  const check = (file, t) => {
+    const entries = []
+    list({ file, sync: true, onentry: e => entries.push(e.path) })
+    t.same(entries, ['negative-size', path.basename(__filename)])
+    t.end()
+  }
+
+  t.test('sync', t => {
+    const file = resolve(t.testdir(td), 'negative-size.tar')
+    r({ sync: true, file, cwd: __dirname }, fileList)
+    check(file, t)
+  })
+
+  t.test('async', t => {
+    const file = resolve(t.testdir(td), 'negative-size.tar')
+    r({ file, cwd: __dirname }, fileList).then(() => check(file, t))
   })
 
   t.end()

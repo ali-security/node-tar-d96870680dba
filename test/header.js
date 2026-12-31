@@ -1,6 +1,7 @@
 'use strict'
 const t = require('tap')
 const Header = require('../lib/header.js')
+const large = require('../lib/large-numbers.js')
 
 t.test('ustar format', t => {
   const buf = Buffer.from(
@@ -661,5 +662,26 @@ t.test('do not apply ex/gex to meta entries', t => {
     }
   }
 
+  t.end()
+})
+
+t.test('no negative size', t => {
+  const i = new Header({ size: -1000 })
+  // stubbornly refuse
+  t.equal(i.size, null)
+
+  const data = new Header({ path: 'x', type: 'File', size: 1 })
+  data.encode()
+
+  // base-256 encoded negative size in the header block itself
+  const neg = Buffer.from(data.block)
+  large.encode(-1000, neg.slice(124, 136))
+  t.equal(new Header(neg).size, null, 'negative header size is dropped')
+
+  // negative size in an extended or global extended header
+  t.equal(new Header(data.block, 0, { size: -1000 }).size, 1,
+    'negative extended header size is not applied')
+  t.equal(new Header(data.block, 0, null, { size: '-1000' }).size, 1,
+    'negative global extended header size is not applied')
   t.end()
 })
