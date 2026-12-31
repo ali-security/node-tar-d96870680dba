@@ -23,6 +23,7 @@ const mutateFS = require('mutate-fs')
 const eos = require('end-of-stream')
 const normPath = require('../lib/normalize-windows-path.js')
 const ReadEntry = require('../lib/read-entry.js')
+const Pax = require('../lib/pax.js')
 
 // On Windows in particular, the "really deep folder path" file
 // often tends to cause problems, which don't indicate a failure
@@ -3639,6 +3640,65 @@ t.test('rooted symlink linkpath may not escape once its root is stripped', t => 
       checkLink(out, p, t)
     }
     t.end()
+  })
+
+  t.end()
+})
+
+t.test('pax path and linkpath end at a NUL byte', t => {
+  // fs calls throw on a NUL byte in a path, outside of any error handling
+  const data = makeTar([
+    {
+      path: 'target.txt',
+      type: 'File',
+      size: 2,
+    },
+    'ok',
+    new Pax({ path: 'file.txt\0junk' }, false).encode(),
+    {
+      path: 'placeholder',
+      type: 'File',
+      size: 2,
+    },
+    'ok',
+    new Pax({ path: 'link', linkpath: 'target.txt\0junk' }, false).encode(),
+    {
+      path: 'link',
+      type: 'Link',
+      linkpath: 'placeholder',
+    },
+    '',
+    '',
+  ])
+
+  const check = (dir, warnings, t) => {
+    t.strictSame(warnings, [])
+    t.equal(fs.readFileSync(path.resolve(dir, 'file.txt'), 'utf8'), 'ok',
+      'pax path is cut at the NUL byte')
+    t.equal(fs.readFileSync(path.resolve(dir, 'link'), 'utf8'), 'ok',
+      'pax linkpath is cut at the NUL byte')
+    t.end()
+  }
+
+  t.test('async', t => {
+    const warnings = []
+    const dir = t.testdir({})
+    new Unpack({
+      cwd: dir,
+      onwarn: (c, w) => warnings.push([c, w]),
+    })
+      .on('close', () => check(dir, warnings, t))
+      .end(data)
+  })
+
+  t.test('sync', t => {
+    const warnings = []
+    const dir = t.testdir({})
+    new UnpackSync({
+      cwd: dir,
+      onwarn: (c, w) => warnings.push([c, w]),
+    }).end(data)
+    check(dir, warnings, t)
   })
 
   t.end()

@@ -202,6 +202,48 @@ t.test('parse', t => {
     global: false,
   })
 
+  // test that null just safely terminates the value
+  t.same(Pax.parse('12 path=x\0y\n', null, false), {
+    atime: null,
+    charset: null,
+    comment: null,
+    ctime: null,
+    gid: null,
+    gname: null,
+    linkpath: null,
+    mtime: null,
+    path: 'x',
+    size: null,
+    uid: null,
+    uname: null,
+    dev: null,
+    ino: null,
+    nlink: null,
+    global: false,
+  })
+
+  t.same(Pax.parse('16 linkpath=a\0b\n', null, false), {
+    atime: null,
+    charset: null,
+    comment: null,
+    ctime: null,
+    gid: null,
+    gname: null,
+    linkpath: 'a',
+    mtime: null,
+    path: null,
+    size: null,
+    uid: null,
+    uname: null,
+    dev: null,
+    ino: null,
+    nlink: null,
+    global: false,
+  })
+
+  // a line terminator after the NUL does not keep a later NUL alive
+  t.equal(Pax.parse('14 path=x\0\r\0y\n', null, false).path, 'x')
+
   t.same(Pax.parse('20 mtime=1491436800\n', null, false), {
     atime: null,
     charset: null,
