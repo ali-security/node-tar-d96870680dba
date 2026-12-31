@@ -3546,3 +3546,100 @@ t.test('GHSA-qffp drive-relative c:.. may not escape the .. check', t => {
 
   t.end()
 })
+
+t.test('rooted symlink linkpath may not escape once its root is stripped', t => {
+  const links = {
+    // escapes
+    'a/winrootdotsescapelink': 'c:..\\..\\..\\..\\foo\\bar',
+    x: 'c:..',
+    'a/b/abs': '/../../../foo/bar',
+    'a/b/l': 'C:../../../target.txt',
+    // stay within the extraction directory
+    'a/b/ok': 'c:../x',
+    'a/b/sib': '../sibling',
+  }
+  const escaping = [
+    'a/winrootdotsescapelink',
+    'x',
+    'a/b/abs',
+    'a/b/l',
+  ]
+  const data = makeTar(Object.keys(links).map(p => ({
+    path: p,
+    type: 'SymbolicLink',
+    linkpath: links[p],
+  })).concat(['', '']))
+
+  const checkLink = (out, p, t) => {
+    t.ok(fs.lstatSync(path.resolve(out, p)).isSymbolicLink(),
+      `${p} is created`)
+    if (!isWindows) {
+      t.equal(fs.readlinkSync(path.resolve(out, p)), links[p])
+    }
+  }
+
+  const check = (dir, warnings, t) => {
+    const out = path.resolve(dir, 'out')
+    t.strictSame(warnings, escaping.map(p => [
+      'TAR_ENTRY_ERROR',
+      'linkpath escapes extraction directory',
+      normPath(links[p]),
+    ]))
+    for (const p of escaping) {
+      t.throws(() => fs.lstatSync(path.resolve(out, p)), { code: 'ENOENT' },
+        `escaping symlink ${p} is not created`)
+    }
+    checkLink(out, 'a/b/ok', t)
+    checkLink(out, 'a/b/sib', t)
+
+    // a later write to the escaping link's path stays inside the cwd
+    fs.writeFileSync(path.resolve(out, 'a/b/l'), 'OVERWRITTEN')
+    t.ok(fs.lstatSync(path.resolve(out, 'a/b/l')).isFile(),
+      'write lands on a plain file inside the cwd')
+    t.throws(() => fs.lstatSync(path.resolve(dir, 'target.txt')),
+      { code: 'ENOENT' }, 'nothing is written outside of the cwd')
+    t.end()
+  }
+
+  const onwarn = warnings => (c, w, { linkpath }) =>
+    warnings.push([c, w, linkpath])
+
+  t.test('async', t => {
+    const warnings = []
+    const dir = t.testdir({ out: {} })
+    new Unpack({
+      cwd: path.resolve(dir, 'out'),
+      onwarn: onwarn(warnings),
+    })
+      .on('close', () => check(dir, warnings, t))
+      .end(data)
+  })
+
+  t.test('sync', t => {
+    const warnings = []
+    const dir = t.testdir({ out: {} })
+    new UnpackSync({
+      cwd: path.resolve(dir, 'out'),
+      onwarn: onwarn(warnings),
+    }).end(data)
+    check(dir, warnings, t)
+  })
+
+  t.test('preservePaths keeps every link', t => {
+    const warnings = []
+    const dir = t.testdir({ out: {} })
+    const out = path.resolve(dir, 'out')
+    new UnpackSync({
+      cwd: out,
+      preservePaths: true,
+      onwarn: onwarn(warnings),
+    }).end(data)
+    t.strictSame(warnings, [])
+    for (const p of Object.keys(links)) {
+      checkLink(out, p, t)
+    }
+    t.end()
+  })
+
+  t.end()
+})
