@@ -4,6 +4,8 @@ const list = require('../lib/list.js')
 const path = require('path')
 const fs = require('fs')
 const mutateFS = require('mutate-fs')
+const makeTar = require('./make-tar.js')
+const Pax = require('../lib/pax.js')
 
 t.test('basic', t => {
   const file = path.resolve(__dirname, 'fixtures/tars/long-paths.tar')
@@ -224,6 +226,89 @@ t.test('noResume option', t => {
     },
     noResume: true,
   }))
+
+  t.end()
+})
+
+t.test('files filter looks at each parent directory', t => {
+  const filter = list({}, ['x', '/abs/dir', 'p//q']).filter
+  t.equal(filter('x/y', {}), true)
+  const deep = 'a/'.repeat(150) + 'b'
+  t.equal(filter('x/' + deep, {}), true)
+  t.equal(filter('/abs/dir/' + deep, {}), true)
+  t.equal(filter('y/' + deep, {}), false)
+  t.equal(filter('/abs/' + deep, {}), false)
+  t.equal(filter('p//q/r', {}), true)
+  t.equal(filter('p/q/r', {}), false)
+
+  const data = makeTar([
+    new Pax({ path: 'x/' + deep }, false).encode(),
+    { path: 'f', type: 'File', size: 4 },
+    'deep',
+    new Pax({ path: 'y/' + deep }, false).encode(),
+    { path: 'g', type: 'File', size: 0 },
+    '',
+    '',
+  ])
+  const found = []
+  list({ onentry: entry => found.push(entry.path) }, ['x']).end(data)
+  t.same(found, ['x/' + deep])
+  t.end()
+})
+
+t.test('files filter of a very long path is fast', t => {
+  const filter = list({}, ['x']).filter
+  const long = 'a/'.repeat(500000)
+  t.equal(filter('x/' + long + 'b', {}), true)
+  t.equal(filter('y/' + long + 'b', {}), false)
+  t.equal(filter('/x/' + long + 'b', {}), false)
+  t.end()
+})
+
+t.test('a very deep pax path does not overflow the stack', t => {
+  // the recursive filter used one stack frame per path segment
+  const deep = 'a/'.repeat(100000) + 'b'
+  const data = makeTar([
+    new Pax({ path: 'x/' + deep }, false).encode(),
+    { path: 'f', type: 'File', size: 4 },
+    'deep',
+    new Pax({ path: 'y/' + deep }, false).encode(),
+    { path: 'g', type: 'File', size: 4 },
+    'deep',
+    { path: 'x/ok', type: 'File', size: 2 },
+    'ok',
+    '',
+    '',
+  ])
+  const expect = ['x/' + deep, 'x/ok']
+
+  t.test('stream', t => {
+    const found = []
+    list({ onentry: entry => found.push(entry.path) }, ['x']).end(data)
+    t.same(found, expect)
+    t.end()
+  })
+
+  t.test('sync file', t => {
+    const file = path.resolve(t.testdir({ 'deep.tar': data }), 'deep.tar')
+    const found = []
+    list({
+      file,
+      sync: true,
+      onentry: entry => found.push(entry.path),
+    }, ['x'])
+    t.same(found, expect)
+    t.end()
+  })
+
+  t.test('async file', t => {
+    const file = path.resolve(t.testdir({ 'deep.tar': data }), 'deep.tar')
+    const found = []
+    return list({
+      file,
+      onentry: entry => found.push(entry.path),
+    }, ['x']).then(() => t.same(found, expect))
+  })
 
   t.end()
 })

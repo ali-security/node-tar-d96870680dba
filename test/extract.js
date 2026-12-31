@@ -477,3 +477,56 @@ t.test('numeric pax/entry name discernment', t => {
 
   t.end()
 })
+
+t.test('files filter looks at each parent directory', t => {
+  const cwd = t.testdir({})
+  const filter = x({ cwd }, ['x', '/abs/dir', 'p//q']).filter
+  t.equal(filter('x/y', {}), true)
+  const deep = 'a/'.repeat(150) + 'b'
+  t.equal(filter('x/' + deep, {}), true)
+  t.equal(filter('/abs/dir/' + deep, {}), true)
+  t.equal(filter('y/' + deep, {}), false)
+  t.equal(filter('/abs/' + deep, {}), false)
+  t.equal(filter('p//q/r', {}), true)
+  t.equal(filter('p/q/r', {}), false)
+
+  const long = 'a/'.repeat(500000)
+  t.equal(filter('x/' + long + 'b', {}), true)
+  t.equal(filter('y/' + long + 'b', {}), false)
+  t.equal(filter('/x/' + long + 'b', {}), false)
+  t.end()
+})
+
+t.test('a very deep pax path does not overflow the stack', t => {
+  // the recursive filter used one stack frame per path segment
+  const deep = 'y/' + 'a/'.repeat(100000) + 'b'
+  const data = makeTar([
+    new Pax({ path: deep }, false).encode(),
+    { path: 'f', type: 'File', size: 4 },
+    'deep',
+    { path: 'x/ok', type: 'File', size: 2 },
+    'ok',
+    '',
+    '',
+  ])
+
+  const check = (cwd, t) => {
+    t.equal(fs.readFileSync(path.resolve(cwd, 'x/ok'), 'utf8'), 'ok')
+    t.same(fs.readdirSync(cwd).sort(), ['deep.tar', 'x'])
+  }
+
+  t.test('sync', t => {
+    const cwd = t.testdir({ 'deep.tar': data })
+    x({ cwd, sync: true, file: path.resolve(cwd, 'deep.tar') }, ['x'])
+    check(cwd, t)
+    t.end()
+  })
+
+  t.test('async', async t => {
+    const cwd = t.testdir({ 'deep.tar': data })
+    await x({ cwd, file: path.resolve(cwd, 'deep.tar') }, ['x'])
+    check(cwd, t)
+  })
+
+  t.end()
+})
